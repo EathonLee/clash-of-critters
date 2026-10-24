@@ -1,22 +1,28 @@
+"""量 BlueStacks 視窗的螢幕座標，寫進 .env 給 main.py 用。"""
+
 import pyautogui
 
+from fishing_bot.config import EXPECTED_WINDOW_SIZE, WindowRect, save_window_rect
 
-print("把滑鼠放在 BlueStacks 視窗【左上角】，然後回到終端機按 Enter")
-input()
-top_left = pyautogui.position()
-print("左上角:", top_left.x, top_left.y)
 
-print("把滑鼠放在 BlueStacks 視窗【右下角】，然後回到終端機按 Enter")
-input()
-bottom_right = pyautogui.position()
-print("右下角:", bottom_right.x, bottom_right.y)
+def main() -> None:
+    print("把滑鼠放在 BlueStacks 視窗【左上角】，然後回到終端機按 Enter")
+    input()
+    top_left = pyautogui.position()
+    print("左上角:", top_left.x, top_left.y)
 
-env_file = open(".env", "w")
-env_file.write("WINDOW_LEFT=" + str(top_left.x) + "\n")
-env_file.write("WINDOW_TOP=" + str(top_left.y) + "\n")
-env_file.write("WINDOW_RIGHT=" + str(bottom_right.x) + "\n")
-env_file.write("WINDOW_BOTTOM=" + str(bottom_right.y) + "\n")
-env_file.close()
+    print("把滑鼠放在 BlueStacks 視窗【右下角】，然後回到終端機按 Enter")
+    input()
+    bottom_right = pyautogui.position()
+    print("右下角:", bottom_right.x, bottom_right.y)
 
-print("已寫入 .env")
-print("視窗大小:", bottom_right.x - top_left.x, "x", bottom_right.y - top_left.y, "（應該接近 455 x 802）")
+    rect = WindowRect(left=top_left.x, top=top_left.y, right=bottom_right.x, bottom=bottom_right.y)
+    save_window_rect(rect)
+
+    expected_width, expected_height = EXPECTED_WINDOW_SIZE
+    print("已寫入 .env")
+    print("視窗大小:", rect.width, "x", rect.height, f"（應該接近 {expected_width} x {expected_height}）")
+
+
+if __name__ == "__main__":
+    main()
