@@ -78,7 +78,7 @@ QTE_BAR_RIGHT = 335
 PATCH_RADIUS = 3                      # 取色時以中心點為準，左右上下各取這麼多像素（7x7）
 
 # ---------- 行為設定 ----------
-MAX_CASTS = 40                # 釣幾次就停，防止釣竿用完後狂點
+MAX_CASTS = 1000                # 釣幾次就停，防止釣竿用完後狂點
 LOOP_SLEEP = 0.01             # 每圈等幾秒再截下一張
 SHOW_COLORS = False           # True 時印出顏色數字和 QTE 每圈的黃區／浮標位置，調門檻用
 
