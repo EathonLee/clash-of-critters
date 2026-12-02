@@ -1,8 +1,8 @@
-"""量 BlueStacks 視窗的螢幕座標，寫進 .env 給 main.py 用。"""
+"""量 BlueStacks 視窗的螢幕座標，寫進 .env 給各種玩法共用。執行：uv run measure"""
 
 import pyautogui
 
-from fishing_bot.config import EXPECTED_WINDOW_SIZE, WindowRect, save_window_rect
+from .window_rect import EXPECTED_WINDOW_SIZE, WindowRect, save_window_rect
 
 
 def main() -> None:
@@ -23,6 +23,3 @@ def main() -> None:
     print("已寫入 .env")
     print("視窗大小:", rect.width, "x", rect.height, f"（應該接近 {expected_width} x {expected_height}）")
 
-
-if __name__ == "__main__":
-    main()

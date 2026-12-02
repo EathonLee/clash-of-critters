@@ -1,8 +1,12 @@
 import pyautogui
 
-from fishing_bot.config import Point, WindowRect
-from fishing_bot.screen import Window, average_color_of_patch, configure_pyautogui, pixel_at
+from screen.window import PATCH_RADIUS, Window, average_color_of_patch, configure_pyautogui, pixel_at
+from screen.window_rect import Point, WindowRect
 from tests.conftest import FakeScreenshot
+
+
+def test_patch_radius_unchanged():
+    assert PATCH_RADIUS == 3
 
 
 def test_pixel_at_reads_bgra_order():

@@ -1,11 +1,14 @@
 """主流程：每圈截一張圖，依序判斷「結算畫面 → 上鉤 → QTE → 可以拋竿」。"""
 
+import sys
 import time
 
+from screen.window import Screenshot, Window, average_color_of_patch, configure_pyautogui
+from screen.window_rect import load_window_rect
+
 from . import config
-from .colors import is_dark, is_green, is_purple
+from .color_checks import is_dark, is_green, is_purple
 from .qte import QteTracker
-from .screen import Screenshot, Window, average_color_of_patch, configure_pyautogui
 
 
 class DedupLogger:
@@ -22,8 +25,9 @@ class DedupLogger:
 
 
 class FishingBot:
-    def __init__(self, window: Window, log: DedupLogger | None = None):
+    def __init__(self, window: Window, max_casts: int, log: DedupLogger | None = None):
         self.window = window
+        self.max_casts = max_casts   # 釣幾次就停，防止釣竿用完後狂點
         self.log = log if log is not None else DedupLogger()
         self.qte = QteTracker(window, self.log)
         self.casts_done = 0
@@ -33,7 +37,7 @@ class FishingBot:
             time.sleep(config.LOOP_SLEEP)
 
     def step(self) -> bool:
-        """處理一張截圖。回傳 False 表示已達 MAX_CASTS，該停了。"""
+        """處理一張截圖。回傳 False 表示已達 max_casts，該停了。"""
         loop_start_time = time.time()
         screenshot = self.window.grab()
 
@@ -59,41 +63,57 @@ class FishingBot:
                     + " 天空" + str(top_sky_color)
                     + " 上鉤框" + str(bite_color)
                 )
-            else:
-                self.log("等待中")
         return True
 
     def _dismiss_settlement(self, screenshot: Screenshot) -> None:
         claim_color = average_color_of_patch(screenshot, config.CLAIM_SAMPLE)
         if is_green(*claim_color):
-            self.log("小魚結算，點 Claim Now")
+            self.log("  小魚")
             self.window.tap(config.CLAIM_TAP)
         else:
-            self.log("大魚結算，關掉")
+            self.log("  大魚")
             self.window.tap(config.REWARD_DISMISS)
         time.sleep(config.SETTLEMENT_SLEEP)
 
     def _reel_in(self) -> None:
-        self.log("上鉤，收竿")
+        self.log("  收竿")
         self.window.tap(config.BUTTON)
         time.sleep(config.REEL_SLEEP)
 
     def _cast(self) -> bool:
-        if self.casts_done >= config.MAX_CASTS:
+        if self.casts_done >= self.max_casts:
             return False
         self.casts_done += 1
-        self.log("拋竿  第 " + str(self.casts_done) + " 次")
+        self.log("第 " + str(self.casts_done) + " 次")
         self.window.tap(config.BUTTON)
         time.sleep(config.CAST_SLEEP)
         return True
 
 
-def main() -> None:
-    rect = config.load_window_rect()
-    print("5 秒後開始，切到遊戲釣魚畫面")
+def parse_cast_count(text: str) -> int | None:
+    """把輸入的字串轉成次數；不是正整數就回傳 None。"""
+    text = text.strip()
+    if not text.isascii() or not text.isdigit() or int(text) == 0:
+        return None
+    return int(text)
+
+
+def main(argv: list[str] | None = None) -> None:
+    """`uv run fish` 釣一次；`uv run fish 50` 釣 50 次。"""
+    arguments = sys.argv[1:] if argv is None else argv
+    if len(arguments) > 1:
+        sys.exit("用法：uv run fish [次數]")
+    max_casts = 1
+    if arguments:
+        max_casts = parse_cast_count(arguments[0])
+        if max_casts is None:
+            sys.exit("次數要是正整數，例如：uv run fish 50")
+
+    rect = load_window_rect()
+    print(f"{config.START_DELAY} 秒後開始")
     time.sleep(config.START_DELAY)
 
     configure_pyautogui()
-    bot = FishingBot(Window(rect))
+    bot = FishingBot(Window(rect), max_casts)
     bot.run()
-    print("已釣", bot.casts_done, "次，結束")
+    print(f"共 {bot.casts_done} 次")

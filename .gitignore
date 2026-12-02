@@ -12,5 +12,11 @@ wheels/
 # Test / tooling caches
 .pytest_cache/
 
-# 本機視窗座標，由 measure.py 產生
+# 本機視窗座標，由 uv run measure 產生
 .env
+
+# 螢幕錄影與拆出來的截圖
+recordings/
+
+# 探險的戰鬥紀錄與認不出的畫面截圖
+logs/

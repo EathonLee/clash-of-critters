@@ -8,7 +8,20 @@ dependencies = [
     "mss>=10.2.0",
     "opencv-python>=5.0.0.93",
     "pyautogui>=0.9.54",
+    "pyobjc-framework-vision>=13.1",
 ]
+
+[project.scripts]
+fish = "fish.bot:main"
+explore = "explore.bot:main"
+measure = "screen.measure_window:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["fish", "explore", "screen"]
 
 [dependency-groups]
 dev = [

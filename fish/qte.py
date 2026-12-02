@@ -4,9 +4,10 @@ import time
 from dataclasses import dataclass
 from typing import Callable
 
+from screen.window import Screenshot, Window, pixel_at
+
 from . import config
-from .colors import is_red, is_yellow
-from .screen import Screenshot, Window, pixel_at
+from .color_checks import is_red, is_yellow
 
 Logger = Callable[[str], None]
 
@@ -126,17 +127,20 @@ class QteTracker:
 
         self.last_yellow_seen_time = time.time()
         self.last_yellow_band = yellow_band
-        self._log("QTE 中")
+        self._log("  QTE")
         if marker is None:
             return True
 
         predicted_center = self.predict_marker_center(marker.center)
         if yellow_band.contains(predicted_center):
             self._window.tap(config.BUTTON)
-            print(
-                "  命中  黃區", yellow_band.left, "-", yellow_band.right,
-                " 浮標", marker.center, " 預判", int(predicted_center),
-            )
+            if config.SHOW_COLORS:
+                print(
+                    "  命中  黃區", yellow_band.left, "-", yellow_band.right,
+                    " 浮標", marker.center, " 預判", int(predicted_center),
+                )
+            else:
+                print("  命中")
             self._after_hit()
         return True
 
@@ -146,10 +150,13 @@ class QteTracker:
         marker_on_band = band is not None and band.contains(marker_center, config.COVERED_TOLERANCE)
         if seen_recently and marker_on_band:
             self._window.tap(config.BUTTON)
-            print(
-                "  命中（黃區被浮標蓋住）  上次黃區", band.left, "-", band.right,
-                " 浮標", marker_center,
-            )
+            if config.SHOW_COLORS:
+                print(
+                    "  命中（黃區被浮標蓋住）  上次黃區", band.left, "-", band.right,
+                    " 浮標", marker_center,
+                )
+            else:
+                print("  命中")
             self._after_hit()
 
 

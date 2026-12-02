@@ -1,6 +1,6 @@
 import pytest
 
-from fishing_bot.colors import is_dark, is_green, is_purple, is_red, is_yellow
+from fish.color_checks import is_dark, is_green, is_purple, is_red, is_yellow
 
 
 @pytest.mark.parametrize(

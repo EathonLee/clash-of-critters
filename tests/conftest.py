@@ -4,8 +4,9 @@ import time
 
 import pytest
 
-from fishing_bot import config
-from fishing_bot.config import Point, WindowRect
+from fish import config
+from screen.window import PATCH_RADIUS
+from screen.window_rect import Point, WindowRect
 
 WIDTH, HEIGHT = 465, 809   # 跟實際 .env 量出來的視窗一樣大
 
@@ -35,7 +36,7 @@ class FakeScreenshot:
         self.raw[start + 2] = red
         return self
 
-    def patch(self, center: Point, color, radius=config.PATCH_RADIUS):
+    def patch(self, center: Point, color, radius=PATCH_RADIUS):
         for y in range(center.y - radius, center.y + radius + 1):
             for x in range(center.x - radius, center.x + radius + 1):
                 self.put(x, y, color)

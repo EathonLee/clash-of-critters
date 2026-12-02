@@ -1,8 +1,5 @@
 """顏色判斷：輸入 (red, green, blue)，回傳是否屬於某種顏色。"""
 
-Color = tuple[int, int, int]
-
-
 def is_green(red: int, green: int, blue: int) -> bool:
     return green > 150 and green > red + 50 and green > blue + 50
 

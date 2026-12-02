@@ -1,7 +1,7 @@
 import pytest
 
-from fishing_bot import config
-from fishing_bot.bot import DedupLogger, FishingBot
+from fish import config
+from fish.bot import DedupLogger, FishingBot
 from tests.conftest import FakeScreenshot, FakeWindow
 
 
@@ -11,9 +11,9 @@ def test_dedup_logger_prints_same_message_once(capsys):
     assert capsys.readouterr().out == "a\nb\na\n"
 
 
-def make_bot(*frames):
+def make_bot(*frames, max_casts=1000):
     window = FakeWindow(frames)
-    return FishingBot(window), window
+    return FishingBot(window, max_casts), window
 
 
 def test_small_fish_settlement_claims(clock, capsys):
@@ -21,7 +21,7 @@ def test_small_fish_settlement_claims(clock, capsys):
     assert bot.step() is True
     assert window.taps == [config.CLAIM_TAP]
     assert clock.sleeps == [config.SETTLEMENT_SLEEP]
-    assert capsys.readouterr().out == "小魚結算，點 Claim Now\n"
+    assert capsys.readouterr().out == "  小魚\n"
 
 
 def test_big_fish_settlement_dismisses(clock, capsys):
@@ -29,7 +29,7 @@ def test_big_fish_settlement_dismisses(clock, capsys):
     bot.step()
     assert window.taps == [config.REWARD_DISMISS]
     assert clock.sleeps == [config.SETTLEMENT_SLEEP]
-    assert capsys.readouterr().out == "大魚結算，關掉\n"
+    assert capsys.readouterr().out == "  大魚\n"
 
 
 def test_dark_sky_wins_over_bite_and_cast_button(clock):
@@ -43,7 +43,7 @@ def test_bite_reels_in(clock, capsys):
     bot.step()
     assert window.taps == [config.BUTTON]
     assert clock.sleeps == [config.REEL_SLEEP]
-    assert capsys.readouterr().out == "上鉤，收竿\n"
+    assert capsys.readouterr().out == "  收竿\n"
 
 
 def test_qte_frame_takes_priority_over_cast_button(clock, capsys):
@@ -51,7 +51,7 @@ def test_qte_frame_takes_priority_over_cast_button(clock, capsys):
     assert bot.step() is True
     assert window.taps == []
     assert clock.sleeps == []
-    assert capsys.readouterr().out == "QTE 中\n"
+    assert capsys.readouterr().out == "  QTE\n"
 
 
 def test_green_button_casts_and_counts(clock, capsys):
@@ -60,12 +60,11 @@ def test_green_button_casts_and_counts(clock, capsys):
     assert bot.casts_done == 2
     assert window.taps == [config.BUTTON, config.BUTTON]
     assert clock.sleeps == [config.CAST_SLEEP, config.CAST_SLEEP]
-    assert capsys.readouterr().out == "拋竿  第 1 次\n拋竿  第 2 次\n"
+    assert capsys.readouterr().out == "第 1 次\n第 2 次\n"
 
 
-def test_stops_when_max_casts_reached(clock, monkeypatch):
-    monkeypatch.setattr(config, "MAX_CASTS", 2)
-    bot, window = make_bot(*[FakeScreenshot().with_cast_button() for _ in range(3)])
+def test_stops_when_max_casts_reached(clock):
+    bot, window = make_bot(*[FakeScreenshot().with_cast_button() for _ in range(3)], max_casts=2)
     assert bot.step() is True
     assert bot.step() is True
     assert bot.step() is False          # 第三次看到綠色按鈕：不點，回報該停了
@@ -73,19 +72,18 @@ def test_stops_when_max_casts_reached(clock, monkeypatch):
     assert len(window.taps) == 2
 
 
-def test_max_casts_only_checked_when_button_is_green(clock, monkeypatch):
-    monkeypatch.setattr(config, "MAX_CASTS", 0)
-    bot, window = make_bot(FakeScreenshot().with_bite())
+def test_max_casts_only_checked_when_button_is_green(clock):
+    bot, window = make_bot(FakeScreenshot().with_bite(), max_casts=0)
     assert bot.step() is True           # 上鉤還是會收竿
     assert window.taps == [config.BUTTON]
 
 
-def test_waiting_logs_once(clock, capsys):
+def test_waiting_prints_nothing(clock, capsys):
     bot, window = make_bot(FakeScreenshot(), FakeScreenshot())
     bot.step(); bot.step()
     assert window.taps == []
     assert clock.sleeps == []
-    assert capsys.readouterr().out == "等待中\n"
+    assert capsys.readouterr().out == ""
 
 
 def test_waiting_with_show_colors_prints_colors(clock, monkeypatch, capsys):
@@ -97,12 +95,12 @@ def test_waiting_with_show_colors_prints_colors(clock, monkeypatch, capsys):
     )
 
 
-def test_run_sleeps_between_steps_and_stops_on_max_casts(clock, monkeypatch):
-    monkeypatch.setattr(config, "MAX_CASTS", 1)
+def test_run_sleeps_between_steps_and_stops_on_max_casts(clock):
     bot, window = make_bot(
         FakeScreenshot(),                        # 等待
         FakeScreenshot().with_cast_button(),     # 拋竿 1
         FakeScreenshot().with_cast_button(),     # 達上限 → 停
+        max_casts=1,
     )
     bot.run()
     assert window.frames == []
@@ -124,37 +122,67 @@ def test_full_cycle(clock, capsys):
         assert bot.step() is True
     assert window.taps == [config.BUTTON, config.BUTTON, config.BUTTON, config.CLAIM_TAP]
     assert capsys.readouterr().out.splitlines() == [
-        "拋竿  第 1 次",
-        "等待中",
-        "QTE 中",
-        "  命中  黃區 200 - 230  浮標 211  預判 211",
-        "上鉤，收竿",
-        "小魚結算，點 Claim Now",
+        "第 1 次",
+        "  QTE",
+        "  命中",
+        "  收竿",
+        "  小魚",
     ]
 
 
-def test_main_loads_env_configures_and_reports(clock, monkeypatch, tmp_path, capsys):
+@pytest.fixture
+def fake_game(clock, monkeypatch, tmp_path):
+    """讓 main() 可以跑：假的 .env、假的截圖來源、記錄點擊。"""
     import mss
     import pyautogui
-    from fishing_bot import bot as bot_module
 
     monkeypatch.chdir(tmp_path)
     (tmp_path / ".env").write_text("WINDOW_LEFT=516\nWINDOW_TOP=51\nWINDOW_RIGHT=981\nWINDOW_BOTTOM=860\n")
-    monkeypatch.setattr(config, "MAX_CASTS", 0)
-    frames = [FakeScreenshot().with_cast_button()]
-    regions = []
+
+    class Game:
+        frames = [FakeScreenshot().with_cast_button() for _ in range(3)]
+        regions = []
+        clicks = []
 
     class FakeMSS:
         def grab(self, region):
-            regions.append(region)
-            return frames.pop(0)
+            Game.regions.append(region)
+            return Game.frames.pop(0)
 
     monkeypatch.setattr(mss, "MSS", FakeMSS)
-    monkeypatch.setattr(pyautogui, "click", lambda x, y: pytest.fail("should not click"))
+    monkeypatch.setattr(pyautogui, "click", lambda x, y: Game.clicks.append((x, y)))
+    return Game
 
-    bot_module.main()
 
-    assert clock.sleeps == [config.START_DELAY]
-    assert regions == [{"left": 516, "top": 51, "width": 465, "height": 809}]
+def test_main_takes_cast_count_from_argument(clock, fake_game, capsys):
+    import pyautogui
+    from fish import bot as bot_module
+
+    bot_module.main(["2"])
+
+    assert clock.sleeps[0] == config.START_DELAY
+    assert fake_game.regions[0] == {"left": 516, "top": 51, "width": 465, "height": 809}
     assert pyautogui.FAILSAFE is True and pyautogui.PAUSE == 0
-    assert capsys.readouterr().out == "5 秒後開始，切到遊戲釣魚畫面\n已釣 0 次，結束\n"
+    assert len(fake_game.clicks) == 2
+    assert capsys.readouterr().out == (
+        "5 秒後開始\n第 1 次\n第 2 次\n共 2 次\n"
+    )
+
+
+def test_main_casts_once_without_argument(fake_game, capsys):
+    from fish import bot as bot_module
+
+    bot_module.main([])
+
+    assert len(fake_game.clicks) == 1
+    assert capsys.readouterr().out.endswith("共 1 次\n")
+
+
+@pytest.mark.parametrize("argv", [["abc"], ["0"], ["-1"], ["1.5"], ["3", "4"], ["measure"]])
+def test_main_rejects_bad_arguments(fake_game, argv):
+    from fish import bot as bot_module
+
+    with pytest.raises(SystemExit) as error:
+        bot_module.main(argv)
+    assert "uv run fish" in str(error.value)
+    assert fake_game.clicks == []

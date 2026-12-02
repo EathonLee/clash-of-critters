@@ -1,7 +1,7 @@
 import pytest
 
-from fishing_bot import config
-from fishing_bot.qte import QteFrame, QteTracker, Span, scan_qte_bar
+from fish import config
+from fish.qte import QteFrame, QteTracker, Span, scan_qte_bar
 from tests.conftest import FakeScreenshot
 
 
@@ -98,7 +98,7 @@ def test_handle_empty_frame_is_not_qte_and_resets_history(clock, window):
 def test_handle_band_only_logs_and_remembers_band(clock, window):
     tracker, messages = make_tracker(window)
     assert tracker.handle(FakeScreenshot().with_yellow_band(200, 230)) is True
-    assert messages == ["QTE 中"]
+    assert messages == ["  QTE"]
     assert tracker.last_yellow_band == Span(200, 230)
     assert tracker.last_yellow_seen_time == clock.now
     assert window.taps == []
@@ -118,10 +118,18 @@ def test_handle_marker_inside_band_taps_and_resets(clock, window, capsys):
     assert clock.sleeps == [config.AFTER_HIT_SLEEP]
     assert tracker.previous_marker_center is None
     assert tracker.last_yellow_seen_time == 0.0
+    assert capsys.readouterr().out == "  命中\n"
+
+
+def test_hit_prints_positions_when_show_colors(clock, window, monkeypatch, capsys):
+    monkeypatch.setattr(config, "SHOW_COLORS", True)
+    tracker, _ = make_tracker(window)
+    tracker.handle(FakeScreenshot().with_yellow_band(200, 230).with_marker(210, 214))
     assert "  命中  黃區 200 - 230  浮標 212  預判 212" in capsys.readouterr().out
 
 
-def test_handle_hits_on_prediction_even_if_marker_not_yet_in_band(clock, window, capsys):
+def test_handle_hits_on_prediction_even_if_marker_not_yet_in_band(clock, window, monkeypatch, capsys):
+    monkeypatch.setattr(config, "SHOW_COLORS", True)   # 要看預判的數字
     tracker, _ = make_tracker(window)
     tracker.handle(FakeScreenshot().with_yellow_band(200, 230).with_marker(180, 182))  # center 181
     clock.advance(0.05)
@@ -139,6 +147,15 @@ def test_handle_covered_band_taps_when_recent_and_aligned(clock, window, capsys)
     tracker.handle(FakeScreenshot().with_marker(240, 250))  # center 245 = 230 + 15
     assert window.taps == [config.BUTTON]
     assert clock.sleeps == [config.AFTER_HIT_SLEEP]
+    assert capsys.readouterr().out == "  命中\n"
+
+
+def test_covered_hit_prints_positions_when_show_colors(clock, window, monkeypatch, capsys):
+    monkeypatch.setattr(config, "SHOW_COLORS", True)
+    tracker, _ = make_tracker(window)
+    tracker.handle(FakeScreenshot().with_yellow_band(200, 230))
+    clock.advance(0.3)
+    tracker.handle(FakeScreenshot().with_marker(240, 250))
     assert "  命中（黃區被浮標蓋住）  上次黃區 200 - 230  浮標 245" in capsys.readouterr().out
 
 

@@ -5,14 +5,18 @@ from typing import Protocol
 import mss
 import pyautogui
 
-from .colors import Color
-from .config import PATCH_RADIUS, Point, WindowRect
+from .window_rect import Point, WindowRect
+
+Color = tuple[int, int, int]   # (red, green, blue)
+
+PATCH_RADIUS = 3               # 取色時以中心點為準，左右上下各取這麼多像素（7x7）
 
 
 class Screenshot(Protocol):
-    """mss 截圖物件需要用到的部分：寬度 + BGRA 原始 bytes。"""
+    """mss 截圖物件需要用到的部分：寬高 + BGRA 原始 bytes。"""
 
     width: int
+    height: int
     raw: bytes
 
 
