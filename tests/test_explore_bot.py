@@ -24,7 +24,7 @@ NEUTRAL = point(config.NEUTRAL_TAP)
 class Game:
     """假的遊戲：每圈吐出一組事先準備好的文字。"""
 
-    def __init__(self, clock, tmp_path, max_runs=1):
+    def __init__(self, clock, tmp_path, max_torches=100):
         self.clock = clock
         clock.advance(100)   # 讓啟動時間不要卡在各種「等一下」的門檻內
         self.screens = []
@@ -33,7 +33,7 @@ class Game:
         self.log_path = tmp_path / "battles.csv"
         self.bot = ExploreBot(
             self.window,
-            max_runs,
+            max_torches,
             BattleLog(self.log_path),
             read_text=lambda screenshot: self.screens.pop(0),
             save_screenshot=lambda screenshot, path: self.saved.append(path),
@@ -122,8 +122,7 @@ def test_buff_is_used_up_by_the_next_treasure(game):
     assert game.window.taps[-1] == point((0.26, 0.78))          # 增益用掉了，照勝率撤離
 
 
-def test_buff_does_not_carry_over_to_the_next_run(clock, tmp_path):
-    game = Game(clock, tmp_path, max_runs=2)
+def test_buff_does_not_carry_over_to_the_next_run(game):
     game.show(frames.BUFF)
     game.show(frames.RUN_END_AFTER_DEFEAT)
     game.show(frames.LOBBY)
@@ -235,15 +234,66 @@ def test_lobby_waits_for_reward_popup_before_starting(game, capsys):
     assert "第 1 局\n" in capsys.readouterr().out
 
 
-def test_stops_at_lobby_when_runs_are_done(game):
-    game.show(frames.RUN_END_AFTER_RETREAT)
+def test_stops_at_lobby_when_torches_are_used_up(clock, tmp_path):
+    game = Game(clock, tmp_path, max_torches=1)
+    game.show(frames.ADVANCE_LAYER_1)
+    game.show(frames.ADVANCE_LAYER_1)
+    game.show(frames.RUN_END_AFTER_DEFEAT)
+    game.window.taps.clear()
     assert game.show(frames.LOBBY) is True
     assert game.show(frames.LOBBY, wait=config.LOBBY_SETTLE_SECONDS) is False
-    assert game.window.taps == [point((0.49, 0.93))]            # 沒有再按去探險
+    assert game.window.taps == []                               # 沒有再按去探險
 
 
-def test_second_run_starts_with_empty_bag(clock, tmp_path):
-    game = Game(clock, tmp_path, max_runs=2)
+def test_each_layer_costs_one_torch_even_if_tapped_twice(game):
+    game.show(frames.ADVANCE_LAYER_1)
+    game.show(frames.ADVANCE_LAYER_1)
+    game.show(frames.ADVANCE_LAYER_1, wait=0.3)                 # 點了還沒反應：再點，但不重複算
+    assert game.window.taps == [ADVANCE, ADVANCE] and game.bot.torches_used == 1
+    game.show(frames.ADVANCE_LAYER_6_WITH_BANNER)
+    game.show(frames.ADVANCE_LAYER_6_WITH_BANNER)
+    assert game.bot.torches_used == 2
+
+
+def test_stops_mid_run_when_torches_are_used_up(clock, tmp_path, capsys):
+    game = Game(clock, tmp_path, max_torches=1)
+    game.show(frames.ADVANCE_LAYER_1)
+    assert game.show(frames.ADVANCE_LAYER_1) is True
+    game.show(frames.ADVANCE_LAYER_6_WITH_BANNER)
+    assert game.show(frames.ADVANCE_LAYER_6_WITH_BANNER) is False
+    assert game.window.taps == [ADVANCE] and game.bot.torches_used == 1
+    assert "火把額度用完，停在第 6 層" in capsys.readouterr().out
+
+
+def test_advance_costs_as_many_torches_as_the_multiplier(clock, tmp_path):
+    game = Game(clock, tmp_path, max_torches=7)
+    five_times = [TextLine("探險第1層", 0.5, 0.03), TextLine("5倍場", 0.5, 0.07), TextLine("前進", 0.5, 0.87)]
+    game.show(five_times)
+    assert game.show(five_times) is True
+    assert game.bot.torches_used == 5
+    next_layer = [TextLine("探險第2層", 0.5, 0.03)] + five_times[1:]
+    game.show(next_layer)
+    assert game.show(next_layer) is False                       # 剩 2 支，不夠 5 倍場再前進一次
+    assert game.window.taps == [ADVANCE]
+
+
+def test_retreat_gives_back_the_last_advance(game, monkeypatch):
+    monkeypatch.setattr(config, "MIN_WIN_RATE_TO_FIGHT", 50)
+    game.show(frames.ADVANCE_LAYER_6_WITH_BANNER)
+    game.show(frames.ADVANCE_LAYER_6_WITH_BANNER)
+    assert game.bot.torches_used == 1
+    game.show(frames.ENCOUNTER_40)
+    game.show(frames.ENCOUNTER_40, wait=0.3)                    # 再點一次也只退一次
+    assert game.bot.torches_used == 0
+
+
+def test_retreat_without_an_advance_of_our_own_gives_nothing_back(game, monkeypatch):
+    monkeypatch.setattr(config, "MIN_WIN_RATE_TO_FIGHT", 50)
+    game.show(frames.ENCOUNTER_40)                              # 從遭遇畫面啟動：那次前進不是機器人按的
+    assert game.bot.torches_used == 0
+
+
+def test_second_run_starts_with_empty_bag(game):
     game.show(frames.TREASURE)
     game.show(frames.RUN_END_AFTER_RETREAT)
     game.show(frames.LOBBY)
@@ -275,15 +325,15 @@ def test_timing_rows_record_each_step_and_can_be_saved(game, tmp_path):
 
 def test_run_loops_until_step_says_stop(clock, tmp_path, monkeypatch):
     monkeypatch.setattr(config, "LOBBY_SETTLE_SECONDS", 0)
-    game = Game(clock, tmp_path, max_runs=1)
-    game.bot.runs_done = 1
+    game = Game(clock, tmp_path, max_torches=1)
+    game.bot.torches_used = 1
     game.window.frames = [object(), object()]
     game.screens = [frames.BLANK, frames.LOBBY]
     game.bot.run()
     assert game.window.frames == [] and clock.sleeps == [config.LOOP_SLEEP]
 
 
-@pytest.mark.parametrize("argv", [["abc"], ["0"], ["-1"], ["1.5"], ["3", "4"]])
+@pytest.mark.parametrize("argv", [[], ["abc"], ["0"], ["-1"], ["1.5"], ["3", "4"]])
 def test_main_rejects_bad_arguments(argv):
     from explore import bot as bot_module
 

@@ -38,18 +38,22 @@ class ExploreBot:
     def __init__(
         self,
         window: Window,
-        max_runs: int,
+        max_torches: int,
         battle_log: BattleLog,
         read_text: Callable[[Screenshot], list[TextLine]] = read_text,
         save_screenshot: Callable[[Screenshot, Path], None] = save_screenshot,
     ):
         self.window = window
-        self.max_runs = max_runs      # 探險幾局就停
+        self.max_torches = max_torches   # 最多用掉幾支火把就停
         self.battle_log = battle_log
         self.read_text = read_text
         self.save_screenshot = save_screenshot
 
         self.runs_done = 0
+        self.torches_used = 0         # 已經用掉幾支火把（撤離退還的會扣回來）
+        self.multiplier = 1           # 幾倍場：每次前進花這麼多火把；畫面上讀到就更新
+        self.paid_layer: int | None = None   # 從這一層前進的火把已經算過了（沒反應再點一次時不重複算）
+        self.refundable_torches = 0   # 最近一次前進花的火把；這時撤離會退還
         self.total_income = 0
         self.run_in_progress = True   # 從探險途中啟動也算一局
         self.bag_count = 0            # 這一局背包裡大約有幾個寶藏（靠數彈出畫面，僅供紀錄參考）
@@ -79,7 +83,7 @@ class ExploreBot:
             time.sleep(config.LOOP_SLEEP)
 
     def step(self) -> bool:
-        """處理一張截圖。回傳 False 表示該停了（局數到了，或卡住）。"""
+        """處理一張截圖。回傳 False 表示該停了（火把額度用完，或卡住）。"""
         step_start = time.time()
         self.tapped_this_step = False
         screenshot = self.window.grab()
@@ -88,6 +92,8 @@ class ExploreBot:
         if screen.layer is not None and screen.layer != self.layer:
             self.layer = screen.layer
             self.layer_arrived_time = time.time()
+        if screen.multiplier is not None:
+            self.multiplier = screen.multiplier
         if screen.kind not in (ScreenKind.LOBBY, ScreenKind.UNKNOWN):
             self.lobby_since = None
 
@@ -113,7 +119,7 @@ class ExploreBot:
                 self.lobby_since = time.time()
             if time.time() - self.lobby_since < config.LOBBY_SETTLE_SECONDS:
                 return True
-            if self.runs_done >= self.max_runs:
+            if not self._can_afford_advance():
                 return False
             self.log("第 " + str(self.runs_done + 1) + " 局")
             self._start_run()
@@ -123,6 +129,13 @@ class ExploreBot:
             now = time.time()
             if now - self.layer_arrived_time < config.LAYER_SETTLE_SECONDS or now < self.wait_for_treasure_until:
                 return True
+            if self.layer is None or self.layer != self.paid_layer:
+                if not self._can_afford_advance():
+                    self.log("火把額度用完，停在第 " + str(self.layer) + " 層（這一局還沒結束）")
+                    return False
+                self.torches_used += self.multiplier
+                self.refundable_torches = self.multiplier
+                self.paid_layer = self.layer
             self.log("第 " + str(self.layer) + " 層")
             self._tap(screen.tap)
         elif kind is ScreenKind.ENCOUNTER:
@@ -151,12 +164,17 @@ class ExploreBot:
             self._tap(screen.tap)
         return True
 
+    def _can_afford_advance(self) -> bool:
+        return self.max_torches - self.torches_used >= self.multiplier
+
     def _start_run(self) -> None:
         self.run_in_progress = True
         self.bag_count = 0
         self.buff_active = False
         self.run_start_time = time.time()
         self.layer = None
+        self.paid_layer = None
+        self.refundable_torches = 0
         self.lobby_since = None
         self.pending_fight = None
 
@@ -175,6 +193,8 @@ class ExploreBot:
             self.log(description + " 撤離")
             if self.previous_kind is not ScreenKind.ENCOUNTER:
                 self.battle_log.record(self.layer, screen.win_rate, self.bag_count, "撤離")
+            self.torches_used -= self.refundable_torches   # 撤離會退還這次前進的火把
+            self.refundable_torches = 0
             self._tap(screen.retreat_tap)
 
     def _finish_fight(self, result: str, lost_count: int | None) -> None:
@@ -233,8 +253,8 @@ class ExploreBot:
             writer.writerows(self.timing_rows)
 
 
-def parse_run_count(text: str) -> int | None:
-    """把輸入的字串轉成局數；不是正整數就回傳 None。"""
+def parse_torch_count(text: str) -> int | None:
+    """把輸入的字串轉成火把數；不是正整數就回傳 None。"""
     text = text.strip()
     if not text.isascii() or not text.isdigit() or int(text) == 0:
         return None
@@ -242,15 +262,13 @@ def parse_run_count(text: str) -> int | None:
 
 
 def main(argv: list[str] | None = None) -> None:
-    """`uv run explore` 探險一局；`uv run explore 10` 探險 10 局。"""
+    """`uv run explore 30`：最多用掉 30 支火把就停。"""
     arguments = sys.argv[1:] if argv is None else argv
-    if len(arguments) > 1:
-        sys.exit("用法：uv run explore [局數]")
-    max_runs = 1
-    if arguments:
-        max_runs = parse_run_count(arguments[0])
-        if max_runs is None:
-            sys.exit("局數要是正整數，例如：uv run explore 10")
+    if len(arguments) != 1:
+        sys.exit("用法：uv run explore 火把數")
+    max_torches = parse_torch_count(arguments[0])
+    if max_torches is None:
+        sys.exit("火把數要是正整數，例如：uv run explore 30")
 
     rect = load_window_rect()
     print(f"{config.START_DELAY} 秒後開始")
@@ -258,9 +276,9 @@ def main(argv: list[str] | None = None) -> None:
 
     configure_pyautogui()
     battle_log = BattleLog(Path(config.LOG_DIRECTORY) / config.BATTLE_LOG_FILE)
-    bot = ExploreBot(Window(rect), max_runs, battle_log)
+    bot = ExploreBot(Window(rect), max_torches, battle_log)
     try:
         bot.run()
     finally:                      # 中途按 Ctrl+C 或甩滑鼠緊急停止，也把計時紀錄存下來
         bot.save_timing(Path(config.LOG_DIRECTORY) / config.TIMING_LOG_FILE)
-    print(f"共 {bot.runs_done} 局，收益 {bot.total_income}")
+    print(f"共 {bot.runs_done} 局，用了 {bot.torches_used} 支火把，收益 {bot.total_income}")

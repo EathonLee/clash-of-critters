@@ -1,7 +1,7 @@
 """從畫面上讀到的文字，判斷現在是哪個畫面，以及該點哪裡。"""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 
 from screen.text_reader import TextLine
@@ -33,6 +33,7 @@ class Screen:
     kind: ScreenKind
     tap: Position | None = None            # 這個畫面要點的位置；None 表示等就好
     layer: int | None = None               # 探險第幾層
+    multiplier: int | None = None          # 幾倍場（每次前進花這麼多火把）；讀不到是 None
     win_rate: int | None = None            # 遭遇臭臭：我方勝率
     retreat_tap: Position | None = None    # 遭遇臭臭：撤離按鈕（tap 是戰鬥按鈕）
     lost_count: int | None = None          # 戰鬥失敗：被奪走幾個寶藏
@@ -78,8 +79,20 @@ def read_layer(lines: list[TextLine]) -> int | None:
     return numbers[0] if numbers else None
 
 
+def read_multiplier(lines: list[TextLine]) -> int | None:
+    line = find(lines, "倍場")
+    if line is None:
+        return None
+    numbers = numbers_in(line.text.split("倍場")[0])
+    return numbers[-1] if numbers and numbers[-1] > 0 else None
+
+
 def classify(lines: list[TextLine]) -> Screen:
-    layer = read_layer(lines)
+    screen = _classify(lines, read_layer(lines))
+    return replace(screen, multiplier=read_multiplier(lines))
+
+
+def _classify(lines: list[TextLine], layer: int | None) -> Screen:
     # 順序有意義：蓋在上面的畫面先判斷
     for detect in (_encounter, _buff, _run_end, _super_rare, _reward, _defeat, _victory, _lobby):
         screen = detect(lines, layer)
