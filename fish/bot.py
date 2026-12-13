@@ -3,11 +3,13 @@
 import sys
 import time
 
+from screen.game_area import find_game_area
 from screen.window import Screenshot, Window, average_color_of_patch, configure_pyautogui
 from screen.window_rect import load_window_rect
 
 from . import config
 from .color_checks import is_dark, is_green, is_purple
+from .layout import Layout
 from .qte import QteTracker
 
 
@@ -25,11 +27,18 @@ class DedupLogger:
 
 
 class FishingBot:
-    def __init__(self, window: Window, max_casts: int, log: DedupLogger | None = None):
+    def __init__(
+        self,
+        window: Window,
+        max_casts: int,
+        log: DedupLogger | None = None,
+        layout: Layout | None = None,
+    ):
         self.window = window
+        self.layout = layout if layout is not None else Layout.reference()
         self.max_casts = max_casts   # 釣幾次就停，防止釣竿用完後狂點
         self.log = log if log is not None else DedupLogger()
-        self.qte = QteTracker(window, self.log)
+        self.qte = QteTracker(window, self.log, self.layout)
         self.casts_done = 0
 
     def run(self) -> None:
@@ -42,8 +51,8 @@ class FishingBot:
         screenshot = self.window.grab()
 
         # QTE 前只算這兩塊，省時間
-        top_sky_color = average_color_of_patch(screenshot, config.TOP_SKY)
-        bite_color = average_color_of_patch(screenshot, config.BITE_BOX)
+        top_sky_color = average_color_of_patch(screenshot, self.layout.top_sky)
+        bite_color = average_color_of_patch(screenshot, self.layout.bite_box)
 
         if is_dark(*top_sky_color):
             self._dismiss_settlement(screenshot)
@@ -52,7 +61,7 @@ class FishingBot:
         elif self.qte.handle(screenshot):
             pass
         else:
-            button_color = average_color_of_patch(screenshot, config.BUTTON_COLOR_SAMPLE)
+            button_color = average_color_of_patch(screenshot, self.layout.button_color_sample)
             if is_green(*button_color):
                 return self._cast()
             if config.SHOW_COLORS:
@@ -66,18 +75,18 @@ class FishingBot:
         return True
 
     def _dismiss_settlement(self, screenshot: Screenshot) -> None:
-        claim_color = average_color_of_patch(screenshot, config.CLAIM_SAMPLE)
+        claim_color = average_color_of_patch(screenshot, self.layout.claim_sample)
         if is_green(*claim_color):
             self.log("  小魚")
-            self.window.tap(config.CLAIM_TAP)
+            self.window.tap(self.layout.claim_tap)
         else:
             self.log("  大魚")
-            self.window.tap(config.REWARD_DISMISS)
+            self.window.tap(self.layout.reward_dismiss)
         time.sleep(config.SETTLEMENT_SLEEP)
 
     def _reel_in(self) -> None:
         self.log("  收竿")
-        self.window.tap(config.BUTTON)
+        self.window.tap(self.layout.button)
         time.sleep(config.REEL_SLEEP)
 
     def _cast(self) -> bool:
@@ -85,7 +94,7 @@ class FishingBot:
             return False
         self.casts_done += 1
         self.log("第 " + str(self.casts_done) + " 次")
-        self.window.tap(config.BUTTON)
+        self.window.tap(self.layout.button)
         time.sleep(config.CAST_SLEEP)
         return True
 
@@ -114,6 +123,11 @@ def main(argv: list[str] | None = None) -> None:
     time.sleep(config.START_DELAY)
 
     configure_pyautogui()
-    bot = FishingBot(Window(rect), max_casts)
+    window = Window(rect)
+    try:
+        game_area = find_game_area(window.grab())
+    except ValueError as error:
+        sys.exit(str(error))
+    bot = FishingBot(window, max_casts, layout=Layout.for_game_area(game_area))
     bot.run()
     print(f"共 {bot.casts_done} 次")

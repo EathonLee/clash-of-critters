@@ -140,7 +140,8 @@ def fake_game(clock, monkeypatch, tmp_path):
     (tmp_path / ".env").write_text("WINDOW_LEFT=516\nWINDOW_TOP=51\nWINDOW_RIGHT=981\nWINDOW_BOTTOM=860\n")
 
     class Game:
-        frames = [FakeScreenshot().with_cast_button() for _ in range(3)]
+        # 第一張給 main() 找遊戲畫面範圍用，之後才是機器人每圈看的
+        frames = [FakeScreenshot().with_chrome().with_cast_button() for _ in range(4)]
         regions = []
         clicks = []
 
@@ -163,7 +164,7 @@ def test_main_takes_cast_count_from_argument(clock, fake_game, capsys):
     assert clock.sleeps[0] == config.START_DELAY
     assert fake_game.regions[0] == {"left": 516, "top": 51, "width": 465, "height": 809}
     assert pyautogui.FAILSAFE is True and pyautogui.PAUSE == 0
-    assert len(fake_game.clicks) == 2
+    assert fake_game.clicks == [(516 + config.BUTTON.x, 51 + config.BUTTON.y)] * 2
     assert capsys.readouterr().out == (
         "5 秒後開始\n第 1 次\n第 2 次\n共 2 次\n"
     )
@@ -186,3 +187,26 @@ def test_main_rejects_bad_arguments(fake_game, argv):
         bot_module.main(argv)
     assert "uv run fish" in str(error.value)
     assert fake_game.clicks == []
+
+
+def test_main_stops_when_window_shows_no_game(fake_game):
+    from fish import bot as bot_module
+    from tests.conftest import CHROME
+
+    fake_game.frames[:] = [FakeScreenshot(fill=CHROME)]
+    with pytest.raises(SystemExit) as error:
+        bot_module.main([])
+    assert "uv run measure" in str(error.value)
+    assert fake_game.clicks == []
+
+
+def test_bot_uses_scaled_layout_for_samples_and_taps(clock):
+    from fish.layout import Layout
+    from screen.game_area import GameArea
+
+    layout = Layout.for_game_area(GameArea(left=0, top=20, right=870, bottom=1580))
+    frame = FakeScreenshot(width=900, height=1580).patch(layout.button_color_sample, (50, 200, 60))
+    window = FakeWindow([frame])
+    bot = FishingBot(window, 5, layout=layout)
+    assert bot.step() is True
+    assert window.taps == [layout.button]

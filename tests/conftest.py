@@ -13,6 +13,7 @@ WIDTH, HEIGHT = 465, 809   # 跟實際 .env 量出來的視窗一樣大
 SKY = (135, 206, 235)
 GRAY = (100, 100, 100)
 DARK = (40, 40, 40)
+CHROME = (40, 40, 40)      # BlueStacks 標題列／工具列的底色
 GREEN = (50, 200, 60)
 PURPLE = (200, 50, 200)
 YELLOW = (250, 200, 50)
@@ -46,6 +47,21 @@ class FakeScreenshot:
         for x in range(left, right + 1):
             self.put(x, y, color)
         return self
+
+    def rect(self, left, top, right, bottom, color):
+        """塗滿一塊（right／bottom 不含）。"""
+        red, green, blue = color
+        row = bytes([blue, green, red, 255]) * (right - left)
+        for y in range(top, bottom):
+            start = (y * self.width + left) * 4
+            self.raw[start:start + len(row)] = row
+        return self
+
+    def with_chrome(self):
+        """畫上基準視窗的 BlueStacks 外框：上面的標題列、右邊的工具列。"""
+        game_right = config.REFERENCE_GAME_LEFT + config.REFERENCE_GAME_WIDTH
+        self.rect(0, 0, self.width, config.REFERENCE_GAME_TOP, CHROME)
+        return self.rect(game_right, 0, self.width, self.height, CHROME)
 
     # 方便組合各種遊戲畫面
     def with_dark_sky(self):

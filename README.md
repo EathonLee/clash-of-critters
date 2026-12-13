@@ -23,11 +23,13 @@ uv run explore 30   # 探險到用掉 30 支火把為止；先切到遺跡探險
 - `screen/window_rect.py` — 視窗在螢幕上的位置：讀寫 .env、座標型別
 - `screen/window.py` — 截圖、取像素、取 7x7 平均色、換算座標點擊
 - `screen/text_reader.py` — 讀出截圖上的文字和位置（macOS 內建文字辨識）
+- `screen/game_area.py` — 在量到的視窗範圍裡找出遊戲畫面（扣掉 BlueStacks 標題列和右側工具列）
 - `screen/measure_window.py` — 量 BlueStacks 視窗的螢幕座標，寫進 .env
 
 `fish/` — 釣魚玩法（靠顏色判斷畫面）
 
 - `fish/config.py` — 釣魚的參數：視窗內座標、行為設定、各種等待秒數（顏色門檻在 color_checks.py）
+- `fish/layout.py` — 把 config.py 的基準座標依目前視窗大小等比換算（視窗多大都能用）
 - `fish/color_checks.py` — 顏色判斷（綠／紫／黃／紅／暗）
 - `fish/qte.py` — QTE：掃橫桿找黃區與紅色浮標，預判後命中就按
 - `fish/bot.py` — 主流程：結算 → 上鉤 → QTE → 拋竿
