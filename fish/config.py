@@ -15,9 +15,9 @@ CLAIM_TAP = Point(217, 728)
 
 REWARD_DISMISS = Point(215, 690)      # 大魚結算：點面板外面關掉（不要點魚的圖）
 
-QTE_BAR_Y = 552                       # QTE 橫桿那一列
+QTE_BAR_Y = 543                       # QTE 橫桿那一列（黃區和浮標都會經過的高度；原本 552 貼著黃區下緣）
 QTE_BAR_LEFT = 110
-QTE_BAR_RIGHT = 335
+QTE_BAR_RIGHT = 353                   # 浮標最右會跑到這附近
 
 # ---------- 行為設定 ----------
 LOOP_SLEEP = 0.01             # 每圈等幾秒再截下一張

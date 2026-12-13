@@ -63,7 +63,7 @@ def test_background_profile_values_unchanged():
     assert BACKGROUND.claim_sample == (697, 1728)
     assert BACKGROUND.claim_tap == (504, 1728)
     assert BACKGROUND.reward_dismiss == (500, 1638)
-    assert (BACKGROUND.qte_bar_y, BACKGROUND.qte_bar_left, BACKGROUND.qte_bar_right) == (1310, 255, 778)
+    assert (BACKGROUND.qte_bar_y, BACKGROUND.qte_bar_left, BACKGROUND.qte_bar_right) == (1288, 255, 820)
     assert (BACKGROUND.min_band_width, BACKGROUND.covered_tolerance, BACKGROUND.max_lead_pixels) == (28, 35, 35)
     assert BACKGROUND.lead_seconds == 0.06
 
