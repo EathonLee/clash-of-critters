@@ -4,10 +4,12 @@ import time
 from dataclasses import dataclass
 from typing import Callable
 
-from screen.window import Screenshot, Window, pixel_at
+from screen.window import GameWindow, Screenshot, pixel_at
 
 from . import config
 from .color_checks import is_red, is_yellow
+from .coordinates import tap_reference
+from .profiles import DESKTOP, FishProfile
 
 Logger = Callable[[str], None]
 
@@ -49,11 +51,11 @@ def _span_or_none(left: int | None, right: int | None) -> Span | None:
     return Span(left, right)
 
 
-def scan_qte_bar(screenshot: Screenshot) -> QteFrame:
+def scan_qte_bar(screenshot: Screenshot, profile: FishProfile = DESKTOP) -> QteFrame:
     yellow_left = yellow_right = None
     red_left = red_right = None
-    for x in range(config.QTE_BAR_LEFT, config.QTE_BAR_RIGHT):
-        red, green, blue = pixel_at(screenshot, x, config.QTE_BAR_Y)
+    for x in range(profile.qte_bar_left, profile.qte_bar_right):
+        red, green, blue = pixel_at(screenshot, x, profile.qte_bar_y, profile.reference)
         if is_yellow(red, green, blue):
             if yellow_left is None:
                 yellow_left = x
@@ -65,7 +67,7 @@ def scan_qte_bar(screenshot: Screenshot) -> QteFrame:
 
     yellow_band = _span_or_none(yellow_left, yellow_right)
     # 黃區太窄的當作沒有（擋掉閃爍的小黃點）
-    if yellow_band is not None and yellow_band.width < config.MIN_BAND_WIDTH:
+    if yellow_band is not None and yellow_band.width < profile.min_band_width:
         yellow_band = None
 
     return QteFrame(yellow_band=yellow_band, marker=_span_or_none(red_left, red_right))
@@ -74,24 +76,26 @@ def scan_qte_bar(screenshot: Screenshot) -> QteFrame:
 class QteTracker:
     """跨多張截圖記住 QTE 狀態：上次黃區在哪、浮標上一圈在哪（算速度用）。"""
 
-    def __init__(self, window: Window, log: Logger):
+    def __init__(self, window: GameWindow, log: Logger, profile: FishProfile = DESKTOP):
         self._window = window
         self._log = log
+        self._profile = profile
         self.last_yellow_seen_time = 0.0
         self.last_yellow_band: Span | None = None
         self.previous_marker_center: int | None = None
         self.previous_marker_time = 0.0
 
     def predict_marker_center(self, marker_center: int) -> float:
-        # 用上一圈的位置算速度（像素/秒），再推 LEAD_SECONDS 之後會在哪，最多推 MAX_LEAD_PIXELS
+        # 用上一圈的位置算速度（像素/秒），再推 lead_seconds 之後會在哪，最多推 max_lead_pixels
         now = time.time()
         predicted: float = marker_center
         if self.previous_marker_center is not None:
             elapsed = now - self.previous_marker_time
             if 0 < elapsed < config.MAX_SPEED_SAMPLE_GAP:
                 speed = (marker_center - self.previous_marker_center) / elapsed
-                lead = speed * config.LEAD_SECONDS
-                lead = max(-config.MAX_LEAD_PIXELS, min(config.MAX_LEAD_PIXELS, lead))
+                lead = speed * self._profile.lead_seconds
+                max_lead = self._profile.max_lead_pixels
+                lead = max(-max_lead, min(max_lead, lead))
                 predicted = marker_center + lead
         self.previous_marker_center = marker_center
         self.previous_marker_time = now
@@ -105,7 +109,7 @@ class QteTracker:
 
     def handle(self, screenshot: Screenshot) -> bool:
         """回傳 True 表示這張截圖是 QTE 畫面（已處理），False 表示不是。"""
-        frame = scan_qte_bar(screenshot)
+        frame = scan_qte_bar(screenshot, self._profile)
         yellow_band, marker = frame.yellow_band, frame.marker
 
         if config.SHOW_COLORS and not frame.is_empty:
@@ -133,7 +137,7 @@ class QteTracker:
 
         predicted_center = self.predict_marker_center(marker.center)
         if yellow_band.contains(predicted_center):
-            self._window.tap(config.BUTTON)
+            tap_reference(self._window, self._profile.button, self._profile)
             if config.SHOW_COLORS:
                 print(
                     "  命中  黃區", yellow_band.left, "-", yellow_band.right,
@@ -147,9 +151,9 @@ class QteTracker:
     def _handle_covered_band(self, marker_center: int) -> None:
         seen_recently = time.time() - self.last_yellow_seen_time < config.YELLOW_MEMORY_SECONDS
         band = self.last_yellow_band
-        marker_on_band = band is not None and band.contains(marker_center, config.COVERED_TOLERANCE)
+        marker_on_band = band is not None and band.contains(marker_center, self._profile.covered_tolerance)
         if seen_recently and marker_on_band:
-            self._window.tap(config.BUTTON)
+            tap_reference(self._window, self._profile.button, self._profile)
             if config.SHOW_COLORS:
                 print(
                     "  命中（黃區被浮標蓋住）  上次黃區", band.left, "-", band.right,

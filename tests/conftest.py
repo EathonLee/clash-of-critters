@@ -75,11 +75,21 @@ class FakeWindow:
         self.frames = list(frames)
         self.taps: list[Point] = []
 
+    @property
+    def size(self):
+        return self.rect.width, self.rect.height
+
     def grab(self):
         return self.frames.pop(0)
 
     def tap(self, point):
         self.taps.append(point)
+
+    def screen_position(self, point):
+        return self.rect.left + point.x, self.rect.top + point.y
+
+    def stop(self):
+        pass
 
 
 class FakeClock:

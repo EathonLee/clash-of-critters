@@ -11,8 +11,9 @@ import cv2
 import numpy
 
 from screen.text_reader import TextLine, read_text
-from screen.window import Screenshot, Window, configure_pyautogui
-from screen.window_rect import Point, load_window_rect
+from screen.backend import open_window, pop_backend_options
+from screen.window import GameWindow, Screenshot
+from screen.window_rect import Point
 
 from . import config
 from .battle_log import BattleLog
@@ -24,7 +25,7 @@ class PendingFight:
     """已經按下戰鬥、還沒看到勝負的那一場。"""
 
     layer: int | None
-    win_rate: int
+    win_rate: int | None
     bag_count: int
 
 
@@ -37,7 +38,7 @@ def save_screenshot(screenshot: Screenshot, path: Path) -> None:
 class ExploreBot:
     def __init__(
         self,
-        window: Window,
+        window: GameWindow,
         max_runs: int,
         battle_log: BattleLog,
         read_text: Callable[[Screenshot], list[TextLine]] = read_text,
@@ -162,13 +163,20 @@ class ExploreBot:
 
     def _handle_encounter(self, screen: Screen) -> None:
         self.run_in_progress = True
-        if screen.win_rate is None:
+        if screen.win_rate is None and not config.ALWAYS_FIGHT:
             self.log("  讀不到勝率")
             return
-        description = "第 " + str(self.layer) + " 層 " + (screen.label or "臭臭") + " " + str(screen.win_rate) + "%"
+        description = "第 " + str(self.layer) + " 層 " + (screen.label or "臭臭")
+        if screen.win_rate is not None:
+            description += " " + str(screen.win_rate) + "%"
         keep_buff = self.buff_active and config.ALWAYS_FIGHT_WITH_BUFF
-        if screen.win_rate >= config.MIN_WIN_RATE_TO_FIGHT or keep_buff:
-            self.log(description + " 戰鬥" + ("（有增益）" if screen.win_rate < config.MIN_WIN_RATE_TO_FIGHT else ""))
+        if config.ALWAYS_FIGHT or (screen.win_rate is not None and screen.win_rate >= config.MIN_WIN_RATE_TO_FIGHT) or keep_buff:
+            has_low_rate_buff = (
+                screen.win_rate is not None
+                and screen.win_rate < config.MIN_WIN_RATE_TO_FIGHT
+                and keep_buff
+            )
+            self.log(description + " 戰鬥" + ("（有增益）" if has_low_rate_buff else ""))
             self.pending_fight = PendingFight(self.layer, screen.win_rate, self.bag_count)
             self._tap(screen.tap)
         else:
@@ -220,8 +228,8 @@ class ExploreBot:
     def _tap(self, position: Position | None) -> None:
         if position is None:
             return
-        rect = self.window.rect
-        self.window.tap(Point(round(position[0] * rect.width), round(position[1] * rect.height)))
+        width, height = self.window.size
+        self.window.tap(Point(round(position[0] * width), round(position[1] * height)))
         self.tapped_this_step = True
         time.sleep(config.AFTER_TAP_SLEEP)
 
@@ -242,25 +250,27 @@ def parse_run_count(text: str) -> int | None:
 
 
 def main(argv: list[str] | None = None) -> None:
-    """`uv run explore` 探險一局；`uv run explore 10` 探險 10 局。"""
+    """`uv run explore` 探險一局；`uv run explore 10` 探險 10 局；加 `--background` 用 scrcpy 背景執行。"""
     arguments = sys.argv[1:] if argv is None else argv
+    options, arguments = pop_backend_options(arguments)
     if len(arguments) > 1:
-        sys.exit("用法：uv run explore [局數]")
+        sys.exit("用法：uv run explore [局數] [--background [--serial=裝置]]")
     max_runs = 1
     if arguments:
         max_runs = parse_run_count(arguments[0])
         if max_runs is None:
             sys.exit("局數要是正整數，例如：uv run explore 10")
 
-    rect = load_window_rect()
-    print(f"{config.START_DELAY} 秒後開始")
-    time.sleep(config.START_DELAY)
+    window = open_window(options)
+    if not options.background:            # 背景模式不用切回遊戲畫面
+        print(f"{config.START_DELAY} 秒後開始")
+        time.sleep(config.START_DELAY)
 
-    configure_pyautogui()
     battle_log = BattleLog(Path(config.LOG_DIRECTORY) / config.BATTLE_LOG_FILE)
-    bot = ExploreBot(Window(rect), max_runs, battle_log)
+    bot = ExploreBot(window, max_runs, battle_log)
     try:
         bot.run()
-    finally:                      # 中途按 Ctrl+C 或甩滑鼠緊急停止，也把計時紀錄存下來
+    finally:                      # 中途按 Ctrl+C、甩滑鼠緊急停止或斷線，也把計時紀錄存下來
         bot.save_timing(Path(config.LOG_DIRECTORY) / config.TIMING_LOG_FILE)
+        window.stop()
     print(f"共 {bot.runs_done} 局，收益 {bot.total_income}")
