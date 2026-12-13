@@ -51,6 +51,14 @@ class Game:
             return list(csv.reader(file))[1:]
 
 
+@pytest.fixture(autouse=True)
+def decision_rules(monkeypatch):
+    """測試不跟著 config.py 目前調的數值跑：固定用「勝率 50 以上才打、有增益就打」。"""
+    monkeypatch.setattr(config, "ALWAYS_FIGHT", False)
+    monkeypatch.setattr(config, "MIN_WIN_RATE_TO_FIGHT", 50)
+    monkeypatch.setattr(config, "ALWAYS_FIGHT_WITH_BUFF", True)
+
+
 @pytest.fixture
 def game(clock, tmp_path):
     return Game(clock, tmp_path)

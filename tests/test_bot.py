@@ -2,6 +2,7 @@ import pytest
 
 from fish import config
 from fish.bot import DedupLogger, FishingBot
+from screen.window_rect import Point
 from tests.conftest import FakeScreenshot, FakeWindow
 
 
@@ -136,12 +137,21 @@ def fake_game(clock, monkeypatch, tmp_path):
     import mss
     import pyautogui
 
+    from fish.layout import desktop_profile
+    from tests.conftest import GREEN
+
     monkeypatch.chdir(tmp_path)
     (tmp_path / ".env").write_text("WINDOW_LEFT=516\nWINDOW_TOP=51\nWINDOW_RIGHT=981\nWINDOW_BOTTOM=860\n")
 
+    # 第一張給 main() 找遊戲畫面範圍用，之後才是機器人每圈看的
+    fitted_profile = desktop_profile(FakeScreenshot().with_chrome())
+
     class Game:
-        # 第一張給 main() 找遊戲畫面範圍用，之後才是機器人每圈看的
-        frames = [FakeScreenshot().with_chrome().with_cast_button() for _ in range(4)]
+        profile = fitted_profile
+        frames = [
+            FakeScreenshot().with_chrome().patch(fitted_profile.button_color_sample, GREEN)
+            for _ in range(4)
+        ]
         regions = []
         clicks = []
 
@@ -164,7 +174,8 @@ def test_main_takes_cast_count_from_argument(clock, fake_game, capsys):
     assert clock.sleeps[0] == config.START_DELAY
     assert fake_game.regions[0] == {"left": 516, "top": 51, "width": 465, "height": 809}
     assert pyautogui.FAILSAFE is True and pyautogui.PAUSE == 0
-    assert fake_game.clicks == [(516 + config.BUTTON.x, 51 + config.BUTTON.y)] * 2
+    button = fake_game.profile.button
+    assert fake_game.clicks == [(516 + button.x, 51 + button.y)] * 2
     assert capsys.readouterr().out == (
         "5 秒後開始\n第 1 次\n第 2 次\n共 2 次\n"
     )
@@ -200,13 +211,14 @@ def test_main_stops_when_window_shows_no_game(fake_game):
     assert fake_game.clicks == []
 
 
-def test_bot_uses_scaled_layout_for_samples_and_taps(clock):
-    from fish.layout import Layout
-    from screen.game_area import GameArea
+def test_bot_with_fitted_profile_samples_pixels_and_taps_window_points(clock):
+    # Retina：截圖像素是視窗座標的兩倍，取色用像素、點擊要換回視窗座標
+    from fish.layout import desktop_profile
 
-    layout = Layout.for_game_area(GameArea(left=0, top=20, right=870, bottom=1580))
-    frame = FakeScreenshot(width=900, height=1580).patch(layout.button_color_sample, (50, 200, 60))
-    window = FakeWindow([frame])
-    bot = FishingBot(window, 5, layout=layout)
+    shot = FakeScreenshot(width=930, height=1618).with_chrome(title_bar=72, sidebar=60)
+    profile = desktop_profile(shot)
+    shot.patch(profile.button_color_sample, (50, 200, 60))
+    window = FakeWindow([shot])           # 視窗座標是 465 x 809
+    bot = FishingBot(window, 5, profile=profile)
     assert bot.step() is True
-    assert window.taps == [layout.button]
+    assert window.taps == [Point(round(profile.button.x / 2), round(profile.button.y / 2))]

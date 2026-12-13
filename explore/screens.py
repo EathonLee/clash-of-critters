@@ -67,16 +67,26 @@ def find_exact(lines: list[TextLine], word: str) -> TextLine | None:
     return None
 
 
+def find_english_exact(lines: list[TextLine], word: str) -> TextLine | None:
+    pattern = rf"\s*{re.escape(word)}[!.]?\s*"
+    return next((line for line in lines if re.fullmatch(pattern, line.text, re.IGNORECASE)), None)
+
+
 def position_of(line: TextLine | None, fallback: Position) -> Position:
     return (line.x, line.y) if line is not None else fallback
 
 
 def read_layer(lines: list[TextLine]) -> int | None:
     line = find(lines, "探險第")
-    if line is None:
-        return None
-    numbers = numbers_in(line.text.split("探險第")[1])
-    return numbers[0] if numbers else None
+    if line is not None:
+        numbers = numbers_in(line.text.split("探險第")[1])
+        if numbers:
+            return numbers[0]
+    for line in lines:
+        match = re.search(r"\b(?:adventure\s+)?stage\s*(\d+)\b", line.text, re.IGNORECASE)
+        if match:
+            return int(match.group(1))
+    return None
 
 
 def read_multiplier(lines: list[TextLine]) -> int | None:
@@ -98,31 +108,75 @@ def _classify(lines: list[TextLine], layer: int | None) -> Screen:
         screen = detect(lines, layer)
         if screen is not None:
             return screen
-    if find(lines, "倍場") is not None:
+    if _has_tap_to_continue(lines):
+        return _treasure(lines) or Screen(ScreenKind.REWARD, tap=config.NEUTRAL_TAP)
+    if find(lines, "倍場") is not None or any(
+        re.search(r"\bstage\s*\d+\b", line.text, re.IGNORECASE) for line in lines
+    ):
         return _exploring(lines, layer)
     return _treasure(lines) or Screen(ScreenKind.UNKNOWN, layer=layer)
 
 
+def _has_tap_to_continue(lines: list[TextLine]) -> bool:
+    text = " ".join(line.text.lower() for line in lines)
+    return "tap anywhere" in text and "continue" in text
+
+
 def _encounter(lines: list[TextLine], layer: int | None) -> Screen | None:
-    # 等勝率那行出現才算數（面板滑進來之前按鈕還不能按）
     win_rate_line = find(lines, "勝率")
-    if win_rate_line is None:
-        return None
-    numbers = numbers_in(win_rate_line.text.split("勝率")[1])
-    win_rate = numbers[0] if numbers and 1 <= numbers[0] <= 100 else None
     blocker_line = find(lines, "擋住了去路")
+    fight_line = find_exact(lines, "戰鬥") or find_english_exact(lines, "Fight")
+    retreat_line = find_exact(lines, "撤離") or find_english_exact(lines, "Retreat")
+
+    english_rate_line = next(
+        (line for line in lines if re.search(r"\bwin\s+chance\b", line.text, re.IGNORECASE)),
+        None,
+    )
+    english_blocker_line = next(
+        (line for line in lines if re.search(r"\bis in the way\b", line.text, re.IGNORECASE)),
+        None,
+    )
+    if blocker_line is None:
+        blocker_line = english_blocker_line
+
+    if win_rate_line is None:
+        win_rate_line = english_rate_line
+    if win_rate_line is None and not (config.ALWAYS_FIGHT and fight_line and retreat_line):
+        return None
+
+    win_rate = None
+    if win_rate_line is not None:
+        if "勝率" in win_rate_line.text:
+            rate_text = win_rate_line.text.split("勝率", 1)[1]
+        else:
+            rate_text = re.split(r"\bwin\s+chance\b", win_rate_line.text, flags=re.IGNORECASE, maxsplit=1)[-1]
+        numbers = numbers_in(rate_text)
+        win_rate = numbers[0] if numbers and 1 <= numbers[0] <= 100 else None
+
+    label = ""
+    if blocker_line is not None:
+        if english_blocker_line is blocker_line:
+            label = re.split(r"\bis in the way\b", blocker_line.text, flags=re.IGNORECASE, maxsplit=1)[0].strip(" !:")
+        else:
+            label = blocker_line.text.split("擋住", 1)[0]
     return Screen(
         ScreenKind.ENCOUNTER,
-        tap=position_of(find_exact(lines, "戰鬥"), config.FIGHT_BUTTON),
-        retreat_tap=position_of(find_exact(lines, "撤離"), config.RETREAT_BUTTON),
+        tap=position_of(fight_line, config.FIGHT_BUTTON),
+        retreat_tap=position_of(retreat_line, config.RETREAT_BUTTON),
         layer=layer,
         win_rate=win_rate,
-        label=blocker_line.text.split("擋住")[0] if blocker_line else "",
+        label=label,
     )
 
 
 def _buff(lines: list[TextLine], layer: int | None) -> Screen | None:
     accept_line = find(lines, "開心收下")
+    if accept_line is None:
+        # Vision 有時會把小寫 l 誤讀成 i：「Claim Now」→「Caim Now」。
+        accept_line = next(
+            (line for line in lines if re.search(r"\bcl?aim\s*now\b", line.text, re.IGNORECASE)),
+            None,
+        )
     if accept_line is None:
         return None
     description = [line.text for line in lines if line.y < accept_line.y]
@@ -131,15 +185,24 @@ def _buff(lines: list[TextLine], layer: int | None) -> Screen | None:
 
 def _run_end(lines: list[TextLine], layer: int | None) -> Screen | None:
     income_line = find(lines, "總收益")
-    if find(lines, "探險結束") is None and income_line is None:   # 標題動畫中讀不到時，靠「總收益」認
+    english_income_line = next(
+        (line for line in lines if re.search(r"\btotal\s+earnings\b", line.text, re.IGNORECASE)),
+        None,
+    )
+    ended = find(lines, "探險結束") is not None or any(
+        re.search(r"\badventure\s+ended\b", line.text, re.IGNORECASE) for line in lines
+    )
+    if income_line is None:
+        income_line = english_income_line
+    if not ended and income_line is None:   # 標題動畫中讀不到時，靠收益列辨識
         return None
     income_numbers = []
     if income_line is not None:
-        # 視窗大的時候，「總收益」和後面的數字會被讀成同一列上的好幾段
+        # 視窗大的時候，收益標題和數字會被讀成同一列上的好幾段
         same_row = [line for line in lines if abs(line.y - income_line.y) <= SAME_ROW_TOLERANCE and line.x >= income_line.x]
         for line in sorted(same_row, key=lambda line: line.x):
             income_numbers += numbers_in(line.text)
-    accept_line = find_exact(lines, "收下")   # 動畫跑完才會出現
+    accept_line = find_exact(lines, "收下") or find_english_exact(lines, "Accept")   # 動畫跑完才會出現
     return Screen(
         ScreenKind.RUN_END,
         tap=(accept_line.x, accept_line.y) if accept_line else None,
@@ -185,16 +248,35 @@ def _victory(lines: list[TextLine], layer: int | None) -> Screen | None:
 
 def _lobby(lines: list[TextLine], layer: int | None) -> Screen | None:
     start_line = find(lines, "去探險")
-    if start_line is None:
-        return None
-    return Screen(ScreenKind.LOBBY, tap=(start_line.x, start_line.y))
+    if start_line is not None:
+        return Screen(ScreenKind.LOBBY, tap=(start_line.x, start_line.y))
+
+    # 英文介面的按鈕「Start Adventure!」有時會被 OCR 拆成上下兩行。
+    starts = [line for line in lines if re.search(r"\bstart\b", line.text, re.IGNORECASE)]
+    adventures = [line for line in lines if re.search(r"\badventure\b", line.text, re.IGNORECASE)]
+    for start in starts:
+        for adventure in adventures:
+            if abs(start.x - adventure.x) <= 0.16 and abs(start.y - adventure.y) <= 0.06:
+                return Screen(
+                    ScreenKind.LOBBY,
+                    tap=((start.x + adventure.x) / 2, (start.y + adventure.y) / 2),
+                )
+    return None
 
 
 def _exploring(lines: list[TextLine], layer: int | None) -> Screen:
     """探險中的畫面（看得到「N倍場」）。動畫中按鈕上的字會消失，讀得到「前進」才表示可以按。"""
-    if find(lines, "前進") is None:
+    advance_line = find(lines, "前進")
+    english_advance = False
+    if advance_line is None:
+        advance_line = next(
+            (line for line in lines if re.search(r"\badvance\b", line.text, re.IGNORECASE)),
+            None,
+        )
+        english_advance = advance_line is not None
+    if advance_line is None:
         return Screen(ScreenKind.UNKNOWN, layer=layer)
-    text_line = find_exact(lines, "前進")
+    text_line = find_exact(lines, "前進") if not english_advance else advance_line
     if text_line is None or numbers_in(text_line.text):   # 字跟下面的火把數量黏在一起，位置不準
         return Screen(ScreenKind.ADVANCE, tap=config.ADVANCE_BUTTON, layer=layer)
     return Screen(ScreenKind.ADVANCE, tap=(text_line.x, text_line.y - ADVANCE_TEXT_TO_BUTTON_CENTER), layer=layer)
@@ -208,6 +290,11 @@ def _treasure(lines: list[TextLine]) -> Screen | None:
         values = [number for number in numbers_in(line.text) if number >= 100]
         if not values or not (left <= line.x <= right and top <= line.y <= bottom):
             continue
-        names = [other.text.strip(" \\/|") for other in lines if only_han(other.text) and top <= other.y < line.y]
+        names = [
+            other.text.strip(" \\/|")
+            for other in lines
+            if (only_han(other.text) or re.search(r"[A-Za-z]{2,}", other.text))
+            and top <= other.y < line.y
+        ]
         return Screen(ScreenKind.TREASURE, tap=config.NEUTRAL_TAP, label=" ".join(names + [str(values[0])]))
     return None

@@ -1,8 +1,9 @@
 """探險玩法可調整的參數。畫面位置都用比例（0–1），視窗大小改了也不用重調。"""
 
 # ---------- 決策 ----------
-MIN_WIN_RATE_TO_FIGHT = 20    # 畫面上的「我方勝率」大於等於這個數字就戰鬥，否則撤離
-ALWAYS_FIGHT_WITH_BUFF = True # 身上有還沒用掉的增益（寶石）時，不管勝率多少都戰鬥，不撤離
+ALWAYS_FIGHT = True           # 遇到臭臭一律選 Fight，不看勝率
+MIN_WIN_RATE_TO_FIGHT = 20    # ALWAYS_FIGHT=False 時，勝率達到這個數字才戰鬥
+ALWAYS_FIGHT_WITH_BUFF = True # ALWAYS_FIGHT=False 時，有未使用的增益（寶石）也會戰鬥
 
 # ---------- 畫面位置（比例：左上角 (0, 0)，右下角 (1, 1)） ----------
 ADVANCE_BUTTON = (0.5, 0.84)  # 「前進」圓形按鈕的中心；讀得到按鈕上的字時會改用字的位置

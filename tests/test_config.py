@@ -10,7 +10,7 @@ def test_tuning_parameters_unchanged():
     assert config.CLAIM_SAMPLE == (300, 728)
     assert config.CLAIM_TAP == (217, 728)
     assert config.REWARD_DISMISS == (215, 690)
-    assert (config.QTE_BAR_Y, config.QTE_BAR_LEFT, config.QTE_BAR_RIGHT) == (552, 110, 335)
+    assert (config.QTE_BAR_Y, config.QTE_BAR_LEFT, config.QTE_BAR_RIGHT) == (543, 110, 353)
     assert config.LOOP_SLEEP == 0.01
     assert config.SHOW_COLORS is False
     assert config.LEAD_SECONDS == 0.06

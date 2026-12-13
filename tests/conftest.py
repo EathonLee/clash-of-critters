@@ -57,11 +57,10 @@ class FakeScreenshot:
             self.raw[start:start + len(row)] = row
         return self
 
-    def with_chrome(self):
-        """畫上基準視窗的 BlueStacks 外框：上面的標題列、右邊的工具列。"""
-        game_right = config.REFERENCE_GAME_LEFT + config.REFERENCE_GAME_WIDTH
-        self.rect(0, 0, self.width, config.REFERENCE_GAME_TOP, CHROME)
-        return self.rect(game_right, 0, self.width, self.height, CHROME)
+    def with_chrome(self, title_bar=36, sidebar=30):
+        """畫上 BlueStacks 外框：上面的標題列、右邊的工具列（預設 465x809 剛好留下 435x773 的 9:16 畫面）。"""
+        self.rect(0, 0, self.width, title_bar, CHROME)
+        return self.rect(self.width - sidebar, 0, self.width, self.height, CHROME)
 
     # 方便組合各種遊戲畫面
     def with_dark_sky(self):
@@ -91,11 +90,21 @@ class FakeWindow:
         self.frames = list(frames)
         self.taps: list[Point] = []
 
+    @property
+    def size(self):
+        return self.rect.width, self.rect.height
+
     def grab(self):
         return self.frames.pop(0)
 
     def tap(self, point):
         self.taps.append(point)
+
+    def screen_position(self, point):
+        return self.rect.left + point.x, self.rect.top + point.y
+
+    def stop(self):
+        pass
 
 
 class FakeClock:
