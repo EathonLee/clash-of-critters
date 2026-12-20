@@ -35,6 +35,7 @@ uv run explore 10 --background       # 背景探險 10 局
 
 - 啟動後立刻開始，不用等 5 秒切畫面；但開始前遊戲要先停在對應畫面（釣魚首頁／遺跡探險準備介面）。
 - `fish --check --background` 在釣魚首頁應顯示「偵測到綠色按鈕: True」。
+- ADB 沒有已連線的裝置時，背景模式會嘗試連到 BlueStacks 的 `127.0.0.1:5555`。若使用其他連接埠，可指定本機位址，例如 `uv run explore 10 --background --serial=127.0.0.1:5565`。
 - 有多台裝置時，用 `--serial=emulator-5554` 指定（`adb devices` 可以列出）。
 - 不要同時開著 scrcpy App 或另一個背景 bot：啟動時會關掉裝置上舊的 scrcpy server。
 - 座標是遊戲原生 1080 x 1920（`fish/profiles.py` 的 `BACKGROUND`）；模擬器解析度不同時會依比例換算。

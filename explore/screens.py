@@ -1,10 +1,12 @@
-"""從畫面上讀到的文字，判斷現在是哪個畫面，以及該點哪裡。"""
+"""從文字和必要的畫面特徵判斷目前畫面，以及該點哪裡。"""
 
 import re
 from dataclasses import dataclass
 from enum import Enum
 
 from screen.text_reader import TextLine
+from screen.window import Screenshot, average_color_of_patch
+from screen.window_rect import Point
 
 from . import config
 
@@ -14,7 +16,12 @@ SAME_ROW_TOLERANCE = 0.03              # 兩段文字的 y 差在這以內算同
 ADVANCE_TEXT_TO_BUTTON_CENTER = 0.03   # 「前進」兩個字在圓形按鈕的下半部，往上移這麼多才是按鈕中心
 
 
+# Vision 可能把「Adventure Stage 1」讀成「Adventure Stagel」。只修正層數裡的字元。
+ENGLISH_STAGE = re.compile(r"\b(?:adventure\s*)?stage\s*([\dlI]+)\b", re.IGNORECASE)
+
+
 class ScreenKind(Enum):
+    DEPLOYMENT = "主線佈陣"
     LOBBY = "準備介面"
     ADVANCE = "可以前進"
     ENCOUNTER = "遭遇臭臭"
@@ -38,7 +45,7 @@ class Screen:
     lost_count: int | None = None          # 戰鬥失敗：被奪走幾個寶藏
     income: int | None = None              # 探險結束：總收益
     item_count: int = 1                    # 寶藏：這次拿到幾個
-    label: str = ""                        # 給人看的說明：寶藏名稱、增益名稱、臭臭名稱
+    label: str = ""                        # 寶藏名稱、增益名稱、臭臭名稱或扭蛋進度
 
 
 def only_han(text: str) -> str:
@@ -82,13 +89,30 @@ def read_layer(lines: list[TextLine]) -> int | None:
         if numbers:
             return numbers[0]
     for line in lines:
-        match = re.search(r"\b(?:adventure\s+)?stage\s*(\d+)\b", line.text, re.IGNORECASE)
+        match = ENGLISH_STAGE.search(line.text)
         if match:
-            return int(match.group(1))
+            return int(re.sub(r"[lI]", "1", match.group(1), flags=re.IGNORECASE))
     return None
 
 
-def classify(lines: list[TextLine]) -> Screen:
+def classify(lines: list[TextLine], screenshot: Screenshot | None = None) -> Screen:
+    # 主線佈陣頁的角色等級會落在寶藏價值的辨識區。
+    if any(re.search(r"\bquick\s*deploy\b|\bdeployed\s*[:：]?\s*\d+\s*/\s*\d+", line.text, re.I) for line in lines):
+        return Screen(ScreenKind.DEPLOYMENT)
+    confirm = find_english_exact(lines, "Confirm")
+    more = find_english_exact(lines, "Open Another")
+    button = more or confirm
+    if button is not None:
+        # 不明確認視窗不能繼續比對底下的「去探險」或把金額當成寶藏。
+        if screenshot is None or not _is_critter_reward(lines, button, screenshot):
+            return Screen(ScreenKind.UNKNOWN)
+        label = "扭蛋確認"
+        if more is not None:
+            progress = _critter_progress(lines, more)
+            if not progress or confirm is not None:
+                return Screen(ScreenKind.UNKNOWN)
+            label = "扭蛋 " + progress
+        return Screen(ScreenKind.REWARD, tap=(button.x, button.y), label=label)
     layer = read_layer(lines)
     # 順序有意義：蓋在上面的畫面先判斷
     for detect in (_encounter, _buff, _run_end, _super_rare, _reward, _defeat, _victory, _lobby):
@@ -97,11 +121,52 @@ def classify(lines: list[TextLine]) -> Screen:
             return screen
     if _has_tap_to_continue(lines):
         return _treasure(lines) or Screen(ScreenKind.REWARD, tap=config.NEUTRAL_TAP)
-    if find(lines, "倍場") is not None or any(
-        re.search(r"\bstage\s*\d+\b", line.text, re.IGNORECASE) for line in lines
-    ):
+    if find(lines, "倍場") is not None or any(ENGLISH_STAGE.search(line.text) for line in lines):
         return _exploring(lines, layer)
     return _treasure(lines) or Screen(ScreenKind.UNKNOWN, layer=layer)
+
+
+def _critter_progress(lines: list[TextLine], button: TextLine) -> str | None:
+    """Open Another 只在按鈕正上方顯示未開完的批次（例如 5/10）時才能按。"""
+    for line in lines:
+        if abs(line.x - button.x) > 0.06 or not 0.015 <= button.y - line.y <= 0.07:
+            continue
+        match = re.fullmatch(r"\s*(\d+)\s*[/／]\s*(\d+)\s*", line.text)
+        if match:
+            opened, total = map(int, match.groups())
+            if 0 < opened < total and opened % 5 == 0:
+                return f"{opened}/{total}"
+    return None
+
+
+def _is_critter_reward(lines: list[TextLine], button: TextLine, screenshot: Screenshot) -> bool:
+    """五隻塔塔的扭蛋結果沒有標題，須同時核對左上角數量、綠色長按鈕和光圈分布。"""
+    if not (0.44 <= button.x <= 0.56 and 0.86 <= button.y <= 0.92):
+        return False
+    if any(re.search(r"\b(spend|buy|purchase|cost|price)\b|購買|消耗|花費", line.text, re.I) for line in lines):
+        return False
+    if not any(line.x < 0.3 and line.y < 0.1 and numbers_in(line.text) for line in lines):
+        return False
+
+    size = screenshot.width, screenshot.height
+
+    def color(x: float, y: float) -> tuple[int, int, int]:
+        point = Point(round(x * screenshot.width), round(y * screenshot.height))
+        return average_color_of_patch(screenshot, point, size)
+
+    for x in (0.15, 0.85):
+        red, green, blue = color(x, button.y)
+        if green < 165 or green - red < 40 or green - blue < 90:
+            return False
+
+    # 取每隻腳下的藍紫光，避開會動的角色。容許一個光圈被擋住或是不同稀有度。
+    halos = [(0.50, 0.19), (0.22, 0.395), (0.78, 0.395), (0.28, 0.665), (0.72, 0.665)]
+    matches = 0
+    for x, y in halos:
+        _, green, blue = color(x, y)
+        if blue >= 155 and blue - green >= 35:
+            matches += 1
+    return matches >= 4 and max(color(0.5, 0.34)) < 110
 
 
 def _has_tap_to_continue(lines: list[TextLine]) -> bool:

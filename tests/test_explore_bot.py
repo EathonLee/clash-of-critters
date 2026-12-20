@@ -56,6 +56,12 @@ def game(clock, tmp_path):
     return Game(clock, tmp_path)
 
 
+@pytest.fixture
+def threshold_mode(monkeypatch):
+    """依勝率決策的測試必須先關閉一律戰鬥。"""
+    monkeypatch.setattr(config, "ALWAYS_FIGHT", False)
+
+
 def test_advance_taps_button(game, capsys):
     assert game.show(frames.ADVANCE_LAYER_1) is True      # 剛到這一層：先等寶藏畫面有沒有要跳出來
     assert game.window.taps == []
@@ -81,7 +87,21 @@ def test_unknown_screen_just_waits(game):
     assert game.bot.layer == 4
 
 
-def test_fights_when_win_rate_reaches_threshold_and_logs_win(game, capsys):
+@pytest.mark.parametrize("marker", ["Quick Deploy", "Deployed: 14/15"])
+def test_deployment_levels_are_not_tapped_as_treasure(game, capsys, marker):
+    lines = frames.lines((marker, 0.26, 0.92), ("Lvl 910", 0.47, 0.58), ("910", 0.53, 0.66))
+    assert game.show(lines) is False
+    assert game.window.taps == []
+    assert "遺跡探險準備介面" in capsys.readouterr().out
+
+
+def test_always_fight_ignores_low_win_rate(game, monkeypatch):
+    monkeypatch.setattr(config, "ALWAYS_FIGHT", True)
+    game.show(frames.ENCOUNTER_40)
+    assert game.window.taps == [point((0.73, 0.78))]
+
+
+def test_fights_when_win_rate_reaches_threshold_and_logs_win(game, capsys, threshold_mode):
     game.show(frames.ENCOUNTER_50)
     assert game.window.taps == [point((0.73, 0.77))]
     assert not game.log_path.exists()          # 還不知道勝負
@@ -98,7 +118,7 @@ def test_fight_lost_logs_how_many_treasures_were_taken(game, capsys):
     assert "  敗，丟 1 個\n" in capsys.readouterr().out
 
 
-def test_retreats_below_threshold_and_logs_once(game, capsys):
+def test_retreats_below_threshold_and_logs_once(game, capsys, threshold_mode):
     game.show(frames.ENCOUNTER_40)
     game.show(frames.ENCOUNTER_40, wait=0.3)   # 點了還沒反應：再點一次，但只記一筆
     assert game.window.taps == [point((0.26, 0.78)), point((0.26, 0.78))]
@@ -106,7 +126,7 @@ def test_retreats_below_threshold_and_logs_once(game, capsys):
     assert capsys.readouterr().out == "第 9 層 水手臭臭 40% 撤離\n"
 
 
-def test_never_retreats_while_holding_a_buff(game, capsys):
+def test_never_retreats_while_holding_a_buff(game, capsys, threshold_mode):
     game.show(frames.BUFF)
     game.show(frames.ENCOUNTER_40)
     assert game.window.taps[-1] == point((0.73, 0.78))          # 戰鬥，不是撤離
@@ -115,14 +135,14 @@ def test_never_retreats_while_holding_a_buff(game, capsys):
     assert [row[1:] for row in game.battle_rows()] == [["9", "40", "0", "戰鬥", "勝", ""]]
 
 
-def test_buff_is_used_up_by_the_next_treasure(game):
+def test_buff_is_used_up_by_the_next_treasure(game, threshold_mode):
     game.show(frames.BUFF)
     game.show(frames.TREASURE)
     game.show(frames.ENCOUNTER_40)
     assert game.window.taps[-1] == point((0.26, 0.78))          # 增益用掉了，照勝率撤離
 
 
-def test_buff_does_not_carry_over_to_the_next_run(clock, tmp_path):
+def test_buff_does_not_carry_over_to_the_next_run(clock, tmp_path, threshold_mode):
     game = Game(clock, tmp_path, max_runs=2)
     game.show(frames.BUFF)
     game.show(frames.RUN_END_AFTER_DEFEAT)
@@ -132,20 +152,20 @@ def test_buff_does_not_carry_over_to_the_next_run(clock, tmp_path):
     assert game.window.taps[-1] == point((0.26, 0.78))
 
 
-def test_buff_rule_can_be_turned_off(game, monkeypatch):
+def test_buff_rule_can_be_turned_off(game, monkeypatch, threshold_mode):
     monkeypatch.setattr(config, "ALWAYS_FIGHT_WITH_BUFF", False)
     game.show(frames.BUFF)
     game.show(frames.ENCOUNTER_40)
     assert game.window.taps[-1] == point((0.26, 0.78))
 
 
-def test_threshold_is_configurable(game, monkeypatch):
+def test_threshold_is_configurable(game, monkeypatch, threshold_mode):
     monkeypatch.setattr(config, "MIN_WIN_RATE_TO_FIGHT", 40)
     game.show(frames.ENCOUNTER_40)
     assert game.window.taps == [point((0.73, 0.78))]
 
 
-def test_unreadable_win_rate_does_nothing(game, capsys):
+def test_unreadable_win_rate_does_nothing(game, capsys, threshold_mode):
     game.show([TextLine("我方勝率", 0.73, 0.87)])
     assert game.window.taps == []
     assert "讀不到勝率" in capsys.readouterr().out
@@ -189,7 +209,7 @@ def test_tripled_super_rare_counts_three(game, capsys):
     assert game.window.taps == [NEUTRAL] * 4
 
 
-def test_bag_count_is_recorded_with_battles(game):
+def test_bag_count_is_recorded_with_battles(game, threshold_mode):
     game.show(frames.TREASURE)
     game.show(frames.ADVANCE_LAYER_1)
     game.show(frames.TREASURE)
@@ -233,6 +253,15 @@ def test_lobby_waits_for_reward_popup_before_starting(game, capsys):
     game.show(frames.LOBBY, wait=config.LOBBY_SETTLE_SECONDS)
     assert game.window.taps == [NEUTRAL, point((0.56, 0.86))]
     assert "第 1 局\n" in capsys.readouterr().out
+
+
+def test_lobby_timer_restarts_after_reward_animation(game):
+    game.show(frames.LOBBY)
+    game.show(frames.BLANK, wait=1)
+    game.show(frames.LOBBY, wait=config.LOBBY_SETTLE_SECONDS)
+    assert game.window.taps == []
+    game.show(frames.LOBBY, wait=config.LOBBY_SETTLE_SECONDS)
+    assert game.window.taps == [point((0.56, 0.86))]
 
 
 def test_stops_at_lobby_when_runs_are_done(game):

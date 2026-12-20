@@ -11,7 +11,7 @@ from typing import Any, Callable
 
 import numpy
 
-from .adb import ensure_adb_path
+from .adb import get_adb_device
 from .window_rect import Point
 
 TAP_HOLD_SECONDS = 0.03      # 觸控按下到放開的間隔
@@ -72,16 +72,10 @@ class ScrcpyWindow:
             self._client = None
 
     def _connect(self) -> None:
+        device = get_adb_device(self._serial)
         import scrcpy
-        from adbutils import adb
 
-        ensure_adb_path()
         self._scrcpy = scrcpy
-
-        devices = adb.device_list()
-        if not devices:
-            raise RuntimeError("找不到任何 ADB 裝置，請確認 BlueStacks 已啟動，並在設定裡開啟 ADB。")
-        device = adb.device(serial=self._serial) if self._serial else devices[0]
         device.shell("pkill -f com.genymobile.scrcpy.Server || true")   # 清掉上次沒關乾淨的 server
 
         client = _make_client(scrcpy, device, self._bitrate, self._max_fps)

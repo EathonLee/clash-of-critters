@@ -23,6 +23,28 @@ def test_advance_reads_layer_and_taps_button_center():
     assert screen.tap == pytest.approx((0.5, 0.84))       # 「前進」兩個字往上一點，按鈕中心
 
 
+@pytest.mark.parametrize("title, layer", [
+    ("Adventure Stagel", 1),
+    ("Adventure Stage I", 1),
+    ("Adventure Stage 1", 1),
+    ("Stage 1l", 11),
+    ("Adventure Stage12", 12),
+])
+def test_english_advance_reads_stage_even_when_vision_confuses_one(title, layer):
+    lines = frames.lines((title, 0.5, 0.03), ("50x", 0.5, 0.08), ("Advance", 0.5, 0.86), ("1573", 0.51, 0.9))
+    screen = classify(lines)
+    assert (screen.kind, screen.layer) == (ScreenKind.ADVANCE, layer)
+    assert screen.tap == pytest.approx((0.5, 0.83))
+
+
+def test_english_advance_requires_stage_and_button():
+    stage = TextLine("Adventure Stagel", 0.5, 0.03)
+    button = TextLine("Advance", 0.5, 0.86)
+    assert classify([stage]).tap is None
+    assert classify([button]).tap is None
+    assert classify([TextLine("Stage Info", 0.5, 0.03), button]).tap is None
+
+
 def test_advance_uses_configured_button_when_text_is_glued_to_something():
     lines = [TextLine("探險第6層", 0.5, 0.03), TextLine("1倍場", 0.5, 0.07), TextLine("前進 39", 0.5, 0.93)]
     assert classify(lines).tap == config.ADVANCE_BUTTON

@@ -63,6 +63,7 @@ class ExploreBot:
         self.layer_arrived_time = 0.0            # 什麼時候到這一層的
         self.wait_for_treasure_until = 0.0       # 打贏後，在這個時間之前先不前進
         self.lobby_since: float | None = None    # 什麼時候開始看到準備介面
+        self.last_reward_page = ""              # 翻頁動畫中，避免重複點同一批扭蛋
         self.last_recognized_time = time.time()
         self.last_message = ""
         self.start_time = time.time()
@@ -84,17 +85,21 @@ class ExploreBot:
         step_start = time.time()
         self.tapped_this_step = False
         screenshot = self.window.grab()
-        screen = classify(self.read_text(screenshot))
+        screen = classify(self.read_text(screenshot), screenshot)
         read_milliseconds = round((time.time() - step_start) * 1000)
         if screen.layer is not None and screen.layer != self.layer:
             self.layer = screen.layer
             self.layer_arrived_time = time.time()
-        if screen.kind not in (ScreenKind.LOBBY, ScreenKind.UNKNOWN):
+        if screen.kind is not ScreenKind.LOBBY:
             self.lobby_since = None
 
+        reward_page = screen.label if screen.kind is ScreenKind.REWARD else ""
         if screen.kind is ScreenKind.UNKNOWN:
-            keep_going = self._handle_unknown(screenshot)
+            keep_going = self._wait_for_change(screenshot, "認不出畫面")
+        elif reward_page and reward_page == self.last_reward_page:
+            keep_going = self._wait_for_change(screenshot, reward_page + " 畫面沒有變化")
         else:
+            self.last_reward_page = reward_page
             self.last_recognized_time = time.time()
             keep_going = self._handle(screen)
         self.previous_kind = screen.kind
@@ -109,6 +114,9 @@ class ExploreBot:
 
     def _handle(self, screen: Screen) -> bool:
         kind = screen.kind
+        if kind is ScreenKind.DEPLOYMENT:
+            self.log("目前在主線佈陣頁，停止。請切到遺跡探險準備介面後再執行。")
+            return False
         if kind is ScreenKind.LOBBY:
             if self.lobby_since is None:
                 self.lobby_since = time.time()
@@ -149,6 +157,8 @@ class ExploreBot:
         elif kind is ScreenKind.RUN_END:
             self._handle_run_end(screen)
         elif kind is ScreenKind.REWARD:
+            if screen.label:
+                self.log("  " + screen.label)
             self._tap(screen.tap)
         return True
 
@@ -216,13 +226,13 @@ class ExploreBot:
             self.log("第 " + str(self.runs_done) + " 局結束：" + layer_text + "收益 " + income_text + "，" + str(seconds) + " 秒")
         self._tap(screen.tap)
 
-    def _handle_unknown(self, screenshot: Screenshot) -> bool:
+    def _wait_for_change(self, screenshot: Screenshot, reason: str) -> bool:
         stuck_seconds = time.time() - self.last_recognized_time
         if stuck_seconds < config.STUCK_SECONDS:
             return True
         path = Path(config.LOG_DIRECTORY) / ("explore_unknown_" + time.strftime("%Y%m%d_%H%M%S") + ".png")
         self.save_screenshot(screenshot, path)
-        self.log("認不出畫面，停止。截圖：" + str(path))
+        self.log(reason + "，停止。截圖：" + str(path))
         return False
 
     def _tap(self, position: Position | None) -> None:
