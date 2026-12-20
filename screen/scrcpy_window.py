@@ -18,6 +18,7 @@ TAP_HOLD_SECONDS = 0.03      # 觸控按下到放開的間隔
 FIRST_FRAME_TIMEOUT = 10.0   # 連線後最多等幾秒收到第一幀
 RECONNECT_ATTEMPTS = 3       # 斷線後最多重連幾次
 RECONNECT_DELAY = 2.0        # 每次重連之間等幾秒
+BLUESTACKS_ADB_ADDRESS = "127.0.0.1:5555"   # BlueStacks 預設的 ADB 位址
 
 FrameListener = Callable[[numpy.ndarray], None]
 
@@ -79,6 +80,13 @@ class ScrcpyWindow:
         self._scrcpy = scrcpy
 
         devices = adb.device_list()
+        if not devices:
+            # BlueStacks 重開後 adb server 不會自己連回去，要手動 connect 一次
+            try:
+                adb.connect(self._serial or BLUESTACKS_ADB_ADDRESS, timeout=3.0)
+            except Exception as error:   # 沒在聽、逾時等等，下面統一報錯
+                print("adb connect 失敗：", error)
+            devices = adb.device_list()
         if not devices:
             raise RuntimeError("找不到任何 ADB 裝置，請確認 BlueStacks 已啟動，並在設定裡開啟 ADB。")
         device = adb.device(serial=self._serial) if self._serial else devices[0]
